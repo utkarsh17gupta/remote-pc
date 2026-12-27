@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>PC switch</title>
+<style>
+  :root { --bg:#f4f5f3; --ink:#1d2320; --soft:#5d6761; --line:#cdd3cf; --go:#17714a; --stop:#a8321f; --on-color:#fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141816; --ink:#e8ece9; --soft:#9da8a2; --line:#38413c; --go:#5ccb98; --stop:#f08a76; --on-color:#101412; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; min-height:100svh; display:grid; place-items:center; padding:24px 20px;
+         background:var(--bg); color:var(--ink); font:17px/1.45 system-ui, sans-serif; }
+  main { width:100%; max-width:340px; }
+  h1 { font-size:30px; line-height:1.15; margin:0 0 6px; }
+  p { margin:0; color:var(--soft); }
+  dl { margin:24px 0; border-top:1px solid var(--line); }
+  dl div { display:flex; justify-content:space-between; gap:16px; padding:12px 0; border-bottom:1px solid var(--line); }
+  dt { color:var(--soft); } dd { margin:0; text-align:right; }
+  label { display:block; margin:24px 0 6px; }
+  input { width:100%; font:inherit; padding:13px; border:1px solid var(--soft); border-radius:10px; background:transparent; color:inherit; }
+  button { width:100%; min-height:54px; margin-top:12px; font:inherit; font-weight:600; border-radius:10px; border:1px solid transparent; cursor:pointer; }
+  a.button { display:grid; place-items:center; width:100%; min-height:54px; margin-top:12px; font-weight:600; border-radius:10px; text-decoration:none; }
+  button:disabled { opacity:.5; cursor:default; }
+  :focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+  .go { background:var(--go); color:var(--on-color); }
+  .stop { background:var(--stop); color:var(--on-color); }
+  .plain { background:transparent; color:var(--ink); border-color:var(--line); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .grid button { margin:0; }
+  #quick { margin:14px 0 6px; padding:14px 0; border-block:1px solid var(--line); }
+  #close-confirm { margin-top:14px; }
+  .link { background:none; color:var(--soft); font-weight:400; }
+  #error { color:var(--stop); margin-top:14px; min-height:1.45em; }
+</style>
+</head>
+<body>
+<main>
+  <form id="login" hidden>
+    <h1>PC switch</h1>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="go">Unlock</button>
+  </form>
+
+  <section id="panel" hidden>
+    <h1 id="title" aria-live="polite"></h1>
+    <p id="detail"></p>
+    <dl id="rows">
+      <div><dt>Ubuntu</dt><dd id="ubuntu"></dd></div>
+      <div><dt>Claude Remote Control</dt><dd id="claude"></dd></div>
+    </dl>
+    <button id="on" class="go">Turn on</button>
+    <a id="screen" class="button go" href="/screen" hidden>See the screen</a>
+    <button id="controls" class="plain" aria-expanded="false" aria-controls="quick" hidden>Quick controls</button>
+    <div id="quick" hidden>
+      <p id="quick-note" role="status"></p>
+      <div class="grid">
+        <button class="plain" data-quick="volume_down">Volume −</button>
+        <button class="plain" data-quick="volume_up">Volume +</button>
+        <button class="plain" data-quick="mute" id="mute">Mute</button>
+        <button class="plain" data-quick="play">Play / pause</button>
+        <button class="plain" data-quick="lock">Lock PC</button>
+        <button class="plain" id="close">Close windows</button>
+      </div>
+      <div id="close-confirm" hidden>
+        <p>This closes every open window on the PC. Apps with unsaved work may stay open and ask. Claude keeps running in the background.</p>
+        <button class="stop" id="close-yes">Close all windows</button>
+        <button class="plain" id="close-no">Keep them open</button>
+      </div>
+    </div>
+    <button id="off" class="plain">Turn off</button>
+    <div id="confirm" hidden>
+      <p>This closes everything on the PC, including work Claude is doing now.</p>
+      <button id="off-yes" class="stop">Turn off the PC</button>
+      <button id="off-no" class="plain">Keep it on</button>
+    </div>
+    <button id="logout" class="link">Lock this page</button>
+  </section>
+  <p id="error" role="alert"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const PHASES = {
+  off:       ["PC is off", "Or it can't reach the Pi."],
+  starting:  ["Starting…", "This usually takes a minute or two."],
+  on:        ["PC is on", ""],
+  stopping:  ["Turning off…", ""],
+  no_answer: ["No answer from the PC", "It did not check in within 4 minutes. You can try again."],
+};
+let phase = "", confirming = false, busy = false;
+
+function lock() { $("panel").hidden = true; $("login").hidden = false; }
+
+function show(status) {
+  $("login").hidden = true;
+  $("panel").hidden = false;
+  phase = status.phase;
+  if (phase !== "on") confirming = false;
+  const [title, detail] = PHASES[phase];
+  if ($("title").textContent !== title) $("title").textContent = title;
+  $("detail").textContent = detail;
+  $("rows").hidden = phase !== "on";
+  $("ubuntu").textContent = status.ubuntu ? "Running" : "Not yet";
+  $("claude").textContent = status.claude ? (status.claude > 1 ? `Running (${status.claude})` : "Running") : "Not yet";
+  $("on").hidden = phase === "on" || phase === "stopping";
+  $("on").disabled = busy || phase === "starting";
+  $("screen").hidden = phase !== "on";
+  $("controls").hidden = phase !== "on";
+  if (phase !== "on") openQuick(false);
+  if (status.quick) showQuick(status.quick);
+  $("off").hidden = phase !== "on" || confirming;
+  $("confirm").hidden = !confirming;
+}
+
+function openQuick(open) {
+  $("quick").hidden = !open;
+  $("controls").setAttribute("aria-expanded", open);
+  if (!open) askClose(false);
+}
+
+function askClose(open) { $("close-confirm").hidden = !open; $("close").hidden = open; }
+
+function showQuick(quick, note) {
+  document.querySelectorAll("#quick .grid button").forEach(button => { button.disabled = !quick.ready; });
+  if (!quick.ready) askClose(false);
+  $("mute").textContent = quick.muted ? "Unmute" : "Mute";
+  $("quick-note").textContent = !quick.ready ? "These work once you are signed in to Windows."
+    : note || (quick.volume < 0 ? "No sound device found." : quick.muted ? "Muted" : `Volume ${quick.volume}%`);
+}
+
+async function press(action, note) {
+  $("error").textContent = "";
+  try {
+    const data = await call("/api/quick", { action });
+    if (data) showQuick(data.quick, note);
+  } catch (error) { $("error").textContent = error.message; }
+}
+
+async function call(path, body) {
+  const options = body === undefined ? {} :
+    { method: "POST", headers: { "X-Pcswitch": "1" }, body: JSON.stringify(body) };
+  let response, data;
+  try {
+    response = await fetch(path, options);
+    data = await response.json();
+  } catch { throw new Error("Can't reach the Pi. Check that Tailscale is on."); }
+  if (response.status === 401) { lock(); return null; }
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+async function act(path, body) {
+  busy = true;
+  $("error").textContent = "";
+  try { const data = await call(path, body); busy = false; if (data && data.phase) show(data); return true; }
+  catch (error) { $("error").textContent = error.message; return false; }
+  finally { busy = false; }
+}
+
+let pollFailed = false;
+async function refresh() {
+  if (busy || document.hidden) return;
+  try {
+    const data = await call("/api/status");
+    if (busy) return;
+    if (data) show(data);
+    if (pollFailed) { $("error").textContent = ""; pollFailed = false; }
+  } catch (error) { $("error").textContent = error.message; pollFailed = true; }
+}
+
+$("login").onsubmit = async event => {
+  event.preventDefault();
+  if (await act("/api/login", { password: $("password").value })) $("password").value = "";
+};
+$("on").onclick = () => { $("on").disabled = true; act("/api/on", {}); };
+$("controls").onclick = () => openQuick($("quick").hidden);
+const NOTES = { lock: "PC locked." };
+document.querySelectorAll("[data-quick]").forEach(button => {
+  button.onclick = () => press(button.dataset.quick, NOTES[button.dataset.quick]);
+});
+$("close").onclick = () => { askClose(true); $("close-no").focus(); };
+$("close-no").onclick = () => askClose(false);
+$("close-yes").onclick = () => { askClose(false); press("close_windows", "Asked every window to close."); };
+$("off").onclick = () => { confirming = true; $("off").hidden = true; $("confirm").hidden = false; $("off-no").focus(); };
+$("off-no").onclick = () => { confirming = false; $("confirm").hidden = true; $("off").hidden = false; };
+$("off-yes").onclick = () => { confirming = false; act("/api/off", {}); };
+$("logout").onclick = async () => { await act("/api/logout", {}); lock(); };
+document.addEventListener("visibilitychange", refresh);
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<title>PC screen</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#141816; color:#e8ece9; font:16px/1.4 system-ui, sans-serif; overscroll-behavior:none; }
+  #app { position:fixed; top:0; left:0; right:0; height:100dvh; display:flex; flex-direction:column; }
+  #view { touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; position:relative; flex:1; min-height:0; overflow:hidden; }
+  #screen { position:absolute; }
+  #ring { position:absolute; width:56px; height:56px; margin:-28px 0 0 -28px; border:3px solid #5ccb98; border-radius:50%; pointer-events:none; }
+  #toast { position:absolute; bottom:12px; left:50%; translate:-50% 0; margin:0; padding:8px 14px; border-radius:9px; background:#232a26; border:1px solid #38413c; pointer-events:none; }
+  #message { position:absolute; inset:0; display:grid; place-content:center; justify-items:center; gap:14px; padding:24px; text-align:center; background:#141816; }
+  #message p { margin:0; max-width:320px; }
+  nav { display:flex; gap:6px; padding:8px max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left)); overflow-x:auto; touch-action:pan-x; }
+  nav:last-of-type { display:grid; grid-template-columns:repeat(auto-fit, minmax(66px, 1fr)); padding-bottom:max(8px, env(safe-area-inset-bottom)); }
+  button, a { flex:1 0 auto; min-width:48px; min-height:44px; padding:0 12px; display:grid; place-items:center; font:inherit; font-size:15px; color:inherit; background:#232a26; border:1px solid #38413c; border-radius:9px; text-decoration:none; cursor:pointer; touch-action:manipulation; -webkit-user-select:none; user-select:none; }
+  nav:last-of-type > * { min-width:0; padding:0 4px; white-space:nowrap; }
+  button:active { background:#38413c; }
+  button[aria-pressed=true] { background:#5ccb98; border-color:#5ccb98; color:#101412; }
+  :focus-visible { outline:2px solid #e8ece9; outline-offset:1px; }
+  /* Off screen but focusable, so the phone opens its keyboard. 16px stops iOS zooming in. */
+  #typing { position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; border:0; padding:0; font-size:16px; resize:none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="view">
+    <div id="screen"></div>
+    <div id="ring" hidden></div>
+    <p id="toast" role="status" hidden></p>
+    <div id="message"><p id="text" role="status">Connecting…</p><button id="retry" hidden>Try again</button></div>
+  </div>
+  <nav id="more" aria-label="Keys" hidden>
+    <button id="refresh">Refresh</button>
+    <button data-keys="Escape">Esc</button>
+    <button data-keys="Tab">Tab</button>
+    <button data-keys="Super_L">Start</button>
+    <button data-keys="Super_L Tab">Windows</button>
+    <button data-keys="Alt_L F4">Close window</button>
+    <button data-keys="Control_L Alt_L Delete">Ctrl Alt Del</button>
+  </nav>
+  <nav aria-label="Controls">
+    <a href="/" aria-label="Back">Back</a>
+    <button id="keyboard">Type</button>
+    <button id="zoom">Zoom</button>
+    <button id="keys" aria-pressed="false" aria-controls="more">Keys</button>
+    <button id="monitor" hidden>Screen 2</button>
+    <button data-quick="play" aria-label="Play or pause">⏯&#xFE0E;</button>
+    <button data-quick="mute" aria-label="Mute">Mute</button>
+    <button data-quick="volume_down" aria-label="Volume down">Vol −</button>
+    <button data-quick="volume_up" aria-label="Volume up">Vol +</button>
+  </nav>
+</div>
+<textarea id="typing" aria-label="Type on the PC" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<script type="module">
+import RFB from "/novnc/core/rfb.js";
+import KeyTable from "/novnc/core/input/keysym.js";
+import keysyms from "/novnc/core/input/keysymdef.js";
+
+const $ = id => document.getElementById(id);
+let rfb = null, zoom = 1, panX = 0, panY = 0, pointer = null;
+
+// ---------- connection ----------
+
+function say(text, retry) {
+  $("text").textContent = text;
+  $("retry").hidden = !retry;
+  $("message").hidden = false;
+}
+
+// Asks for the whole picture. noVNC does this once, but UltraVNC answers that with
+// only the screen's size and drops the picture, leaving grey until something changes.
+function wholePicture(session = rfb) {
+  if (session && session === rfb && session._rfbConnectionState === "connected") {
+    RFB.messages.fbUpdateRequest(session._sock, false, 0, 0, session._fbWidth, session._fbHeight);
+  }
+}
+
+// ---------- monitors ----------
+// Two UltraVNC extensions that noVNC doesn't know: it can say how many monitors
+// Windows is using, and switch to the next one.
+
+const MONITOR_INFO = 252, NEXT_MONITOR = 10, WANT_MONITOR_INFO = 0xFFFF8005 | 0;
+let monitors = 1, monitor = 0;
+
+const sendEncodings = RFB.messages.clientEncodings;
+RFB.messages.clientEncodings = (sock, list) => sendEncodings(sock, [...list, WANT_MONITOR_INFO]);
+
+function addMonitors(session) {
+  const read = session._normalMsg;
+  session._normalMsg = function () {
+    if (this._FBU.rects > 0 || this._sock.rQpeek8() !== MONITOR_INFO) return read.call(this);
+    if (this._sock.rQwait("monitor info", 4)) return false;
+    this._sock.rQskipBytes(1);
+    monitors = this._sock.rQshift8();
+    this._sock.rQskipBytes(2);
+    showMonitor();
+    return true;
+  };
+  monitors = 1;
+  pointer = null;
+  monitor = 0;     // UltraVNC starts each visit on the main monitor.
+  showMonitor();
+}
+
+function showMonitor() {
+  $("monitor").hidden = monitors < 2;
+  $("monitor").textContent = `Screen ${(monitor + 1) % monitors + 1}`;
+}
+
+$("monitor").onclick = () => {
+  if (!rfb) return;
+  const next = () => {
+    [NEXT_MONITOR, 0, 0, 1, 0, 1].forEach(byte => rfb._sock.sQpush8(byte));
+    rfb._sock.flush();
+  };
+  next();
+  monitor += 1;
+  if (monitor === monitors) { next(); monitor = 0; }   // Skips its "all monitors at once" view.
+  showMonitor();
+  setZoom(1);
+  setTimeout(wholePicture, 1500, rfb);
+};
+
+async function connect() {
+  say("Connecting…", false);
+  let password;
+  try {
+    const response = await fetch("/api/screen-password", { method: "POST", headers: { "X-Pcswitch": "1" }, body: "{}" });
+    if (response.status === 401) return location.replace("/");
+    const data = await response.json();
+    if (!response.ok) return say(data.error, true);
+    password = data.password;
+  } catch { return say("Can't reach the Pi. Check that Tailscale is on.", true); }
+
+  if (rfb) rfb.disconnect();
+  $("screen").replaceChildren();
+  const session = rfb = new RFB($("screen"), new URL("/api/screen", location).href.replace(/^http/, "ws"), { credentials: { password } });
+  session.scaleViewport = true;
+  session.focusOnClick = false;    // Keeps the phone's keyboard open between taps.
+  session.qualityLevel = 5;
+  session.compressionLevel = 2;
+  // UltraVNC sends the size when it connects, and again after sign-in or a resolution change.
+  const resize = session._resize;
+  session._resize = function (...size) {
+    resize.apply(this, size);
+    setTimeout(wholePicture, 100, session);
+  };
+  addMonitors(session);
+  let connected = false;
+  session.addEventListener("connect", () => {
+    connected = true;
+    $("message").hidden = true;
+    setTimeout(wholePicture, 1000, session);
+  });
+  session.addEventListener("securityfailure", () => { session.refused = true; });
+  session.addEventListener("disconnect", () => {
+    if (session !== rfb) return;
+    rfb = null;
+    say(session.refused ? "The PC refused the screen password. Run install-screen.ps1 on the PC again."
+      : connected ? "The screen disconnected."
+      : "Can't open the PC's screen. It may still be starting.", true);
+  });
+}
+
+$("retry").onclick = connect;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (rfb) wholePicture();
+  else if (!$("retry").hidden) connect();
+});
+
+// ---------- zoom ----------
+// The screen is enlarged inside a clipped box. noVNC measures where it is on the
+// page, so taps still land in the right place.
+
+const view = $("view");
+
+function place() {
+  const { clientWidth: w, clientHeight: h } = view;
+  panX = Math.min(0, Math.max(w - w * zoom, panX));
+  panY = Math.min(0, Math.max(h - h * zoom, panY));
+  Object.assign($("screen").style, { width: `${w * zoom}px`, height: `${h * zoom}px`, left: `${panX}px`, top: `${panY}px` });
+  $("zoom").textContent = zoom > 1 ? "Fit" : "Zoom";
+  requestAnimationFrame(() => requestAnimationFrame(showPointer));   // After noVNC has resized the picture.
+}
+
+// Keeps the drawn mouse pointer on the same spot of the PC's screen.
+function showPointer() {
+  if (!rfb || !pointer) return;
+  const box = rfb._canvas.getBoundingClientRect();
+  rfb._cursor.move(box.left + pointer.x * box.width, box.top + pointer.y * box.height);
+}
+
+function setZoom(next, x = view.clientWidth / 2, y = view.clientHeight / 2) {
+  next = Math.min(8, Math.max(1, next));
+  panX = x - (x - panX) * next / zoom;
+  panY = y - (y - panY) * next / zoom;
+  zoom = next;
+  place();
+}
+
+$("zoom").onclick = () => setZoom(zoom > 1 ? 1 : 2.5);
+new ResizeObserver(place).observe(view);
+
+// ---------- touch ----------
+// One finger:  tap = click, hold = right click, hold then drag = drag,
+//              swipe = move around when zoomed in, otherwise scroll.
+// Two fingers: pinch = zoom, swipe = scroll, tap = right click.
+// Touches are handled here, before noVNC's own gestures see them.
+
+const LEFT = 1, RIGHT = 4, WHEEL_UP = 8, WHEEL_DOWN = 16;
+let mode = "", start = null, before = null, held = 0, lastTap = null, scrolled = 0;
+
+function mouse(at, buttons) {
+  if (!rfb) return;
+  const box = rfb._canvas.getBoundingClientRect();
+  const x = Math.min(box.width - 1, Math.max(0, at.x - box.left));
+  const y = Math.min(box.height - 1, Math.max(0, at.y - box.top));
+  if (buttons === undefined) rfb._handleMouseMove(x, y);
+  else rfb._handleMouseButton(x, y, buttons);
+  pointer = { x: x / box.width, y: y / box.height };
+  showPointer();
+}
+
+function click(at, button) {
+  mouse(at, 0);
+  mouse(at, button);
+  mouse(at, 0);
+}
+
+function fingers(event) {
+  const [a, b] = event.touches;
+  if (!b) return { x: a.clientX, y: a.clientY, spread: 0 };
+  return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2,
+           spread: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+}
+
+function ring(at) {
+  $("ring").hidden = !at;
+  if (at) {
+    const box = view.getBoundingClientRect();
+    Object.assign($("ring").style, { left: `${at.x - box.left}px`, top: `${at.y - box.top}px` });
+  }
+}
+
+function scroll(now) {
+  scrolled += now.y - before.y;
+  for (; Math.abs(scrolled) >= 24; scrolled -= 24 * Math.sign(scrolled)) click(start, scrolled > 0 ? WHEEL_UP : WHEEL_DOWN);
+}
+
+function onStart(event) {
+  if (mode === "drag") mouse(before, 0);
+  clearTimeout(held);
+  ring(null);
+  if (event.touches.length > 2) { mode = "ignore"; return; }
+  start = before = fingers(event);
+  scrolled = 0;
+  mode = event.touches.length === 2 ? (mode === "" || mode === "one" || mode === "held" ? "two" : "ignore") : "one";
+  if (mode === "one") held = setTimeout(() => { mode = "held"; ring(start); }, 500);
+}
+
+function onMove(event) {
+  const now = fingers(event);
+  const moved = Math.hypot(now.x - start.x, now.y - start.y);
+  if (mode === "one" && moved > 10) {
+    clearTimeout(held);
+    mode = zoom > 1 ? "pan" : "scroll";
+  } else if (mode === "held" && moved > 10) {
+    mode = "drag";
+    ring(null);
+    mouse(start, 0);
+    mouse(start, LEFT);
+  } else if (mode === "two") {
+    if (Math.abs(now.spread - start.spread) > 24) mode = "pinch";
+    else if (moved > 14) mode = "scroll";
+  }
+  if (mode === "pan" || mode === "pinch") {
+    const box = view.getBoundingClientRect();
+    panX += now.x - before.x;
+    panY += now.y - before.y;
+    setZoom(mode === "pinch" ? zoom * now.spread / before.spread : zoom, now.x - box.left, now.y - box.top);
+  } else if (mode === "scroll") scroll(now);
+  else if (mode === "drag") mouse(now);
+  if (mode !== "two") before = now;
+}
+
+function onEnd(event) {
+  clearTimeout(held);
+  if (event.touches.length) {
+    // One of two fingers lifted. Wait for the other, so it isn't taken for a tap.
+    if (mode !== "two") mode = "ignore";
+    return;
+  }
+  ring(null);
+  if (event.type === "touchend") {
+    if (mode === "one") {
+      // Two quick taps are a double click, so they have to hit the same spot.
+      const again = lastTap && event.timeStamp - lastTap.time < 500 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 30;
+      if (!again) lastTap = { x: start.x, y: start.y };
+      lastTap.time = event.timeStamp;
+      click(lastTap, LEFT);
+    } else if (mode === "held" || mode === "two") click(start, RIGHT);
+  }
+  if (mode === "drag") mouse(before, 0);
+  mode = "";
+}
+
+for (const [type, handle] of [["touchstart", onStart], ["touchmove", onMove], ["touchend", onEnd], ["touchcancel", onEnd]]) {
+  view.addEventListener(type, event => {
+    if (!$("message").hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    handle(event);
+  }, { capture: true, passive: false });
+}
+
+// iOS slides the page under its keyboard instead of resizing it.
+function fit() {
+  $("app").style.height = `${visualViewport.height}px`;
+  $("app").style.top = `${visualViewport.offsetTop}px`;
+}
+visualViewport.addEventListener("resize", fit);
+visualViewport.addEventListener("scroll", fit);
+
+// ---------- keys ----------
+
+function press(names) {
+  if (!rfb) return;
+  const codes = names.split(" ").map(name => KeyTable[`XK_${name}`]);
+  codes.forEach(code => rfb.sendKey(code, null, true));
+  codes.reverse().forEach(code => rfb.sendKey(code, null, false));
+}
+document.querySelectorAll("[data-keys]").forEach(button => {
+  button.onpointerdown = event => event.preventDefault();   // Don't close the keyboard.
+  button.onclick = () => press(button.dataset.keys);
+});
+// Sound buttons go to the PC through the Pi, not through the screen.
+document.querySelectorAll("[data-quick]").forEach(button => {
+  button.onpointerdown = event => event.preventDefault();
+  button.onclick = async () => {
+    let note = "";
+    try {
+      const response = await fetch("/api/quick", { method: "POST", headers: { "X-Pcswitch": "1" }, body: JSON.stringify({ action: button.dataset.quick }) });
+      const data = await response.json();
+      if (response.status === 401) return location.replace("/");
+      if (!response.ok) note = data.error;
+      else if (button.dataset.quick !== "play") note = data.quick.muted ? "Muted" : `Volume ${data.quick.volume}%`;
+    } catch { note = "Can't reach the Pi."; }
+    toast(note);
+  };
+});
+let toastTimer = 0;
+function toast(text) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = text;
+  $("toast").hidden = !text;
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 1800);
+}
+$("refresh").onpointerdown = event => event.preventDefault();
+$("refresh").onclick = () => wholePicture();
+$("keys").onclick = () => {
+  $("more").hidden = !$("more").hidden;
+  $("keys").setAttribute("aria-pressed", !$("more").hidden);
+};
+
+// Phone keyboards report text, not keys. The box always holds some filler, and
+// whatever changed in it is replayed on the PC.
+const typing = $("typing"), FILLER = "_".repeat(20);
+let last = FILLER;
+function reset() { typing.value = last = FILLER; typing.setSelectionRange(FILLER.length, FILLER.length); }
+typing.onfocus = reset;
+typing.oninput = event => {
+  if (event.isComposing) return;
+  replay();
+};
+typing.addEventListener("compositionend", replay);
+function replay() {
+  const now = typing.value;
+  let same = 0;
+  while (same < last.length && same < now.length && last[same] === now[same]) same++;
+  for (let i = same; i < last.length; i++) press("BackSpace");
+  for (const letter of now.slice(same)) {
+    if (letter === "\n") press("Return");
+    else if (rfb) rfb.sendKey(keysyms.lookup(letter.codePointAt(0)));
+  }
+  last = now;
+  if (now.length < 5 || now.length > 200) reset();
+}
+$("keyboard").onpointerdown = event => event.preventDefault();
+$("keyboard").onclick = () => document.activeElement === typing ? typing.blur() : typing.focus();
+
+place();
+connect();
+</script>
+</body>
+</html>

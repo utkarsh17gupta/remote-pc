@@ -1,0 +1,19 @@
+[Unit]
+Description=Phone-controlled PC power switch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pcswitch
+ExecStart=/usr/bin/python3 /opt/pcswitch/pcswitch.py
+StateDirectory=pcswitch
+WorkingDirectory=/var/lib/pcswitch
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

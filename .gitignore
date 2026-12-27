@@ -1,0 +1,10 @@
+# Old copies made when updating
+backup-*/
+
+# Personal launcher from before this project
+old-launcher/
+
+# Settings with the password hash and the shared key. The installers create these outside this folder.
+config.json
+*.log
+__pycache__/
