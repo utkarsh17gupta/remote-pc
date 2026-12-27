@@ -1,4 +1,4 @@
-# Runs as SYSTEM from boot. Asks the Pi every 5 seconds if the PC should turn off.
+# Starts with Windows and asks the Pi every 5 seconds if it should shut down.
 param([string]$ConfigPath = "$PSScriptRoot\config.json", [switch]$DryRun, [switch]$Once)
 $ErrorActionPreference = 'Stop'
 $config = Get-Content -Raw $ConfigPath | ConvertFrom-Json
@@ -17,7 +17,7 @@ function Get-Signature([string]$Body) {
 while ($true) {
     try {
         $nonce = [guid]::NewGuid().ToString()
-        # The time lets the Pi tell a fresh message from a replayed one.
+        # The Pi uses the time to ignore old messages that someone resends.
         $sent = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $body = @{ mac = $config.mac; nonce = $nonce; sent = $sent } | ConvertTo-Json -Compress
         $reply = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $url -Body $body `
@@ -31,7 +31,7 @@ while ($true) {
         elseif ($answer.command -eq 'shutdown') { shutdown.exe /s /t 5 /c "Turned off from your phone" }
         elseif ($answer.command -eq 'hibernate') { shutdown.exe /h }
     } catch {
-        # Expected while the network or the Pi is down. Keep trying.
+        # Happens whenever the Wi-Fi or the Pi is down. Just try again.
         Write-Warning "$_"
     }
     if ($Once) { break }

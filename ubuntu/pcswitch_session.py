@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Runs inside WSL Ubuntu. Starts start-remote-control.sh, restarts it if Claude
-Remote Control goes away, and tells the Pi how it is going. It never exits,
-which also stops Windows from shutting WSL down."""
+"""This never exits on purpose. Windows shuts WSL down when nothing is running in it."""
 import hashlib
 import hmac
 import json
@@ -14,7 +12,7 @@ from pathlib import Path
 CONFIG = Path.home() / ".config/pcswitch/config.json"
 LOG = Path.home() / ".local/state/pcswitch/start-remote-control.log"
 BEAT_SECONDS = 15
-RETRY_SECONDS = 60   # Time the script gets to bring Claude up before another try.
+RETRY_SECONDS = 60   # give Claude a minute to start before trying again
 RC_WORDS = {"remote-control", "rc", "--remote-control", "--rc"}
 
 
@@ -41,7 +39,6 @@ def beat(config, claude):
     body = json.dumps({"claude": claude}).encode()
     signature = hmac.new(config["key"].encode(), path.encode() + b"\n" + body, hashlib.sha256).hexdigest()
     request = urllib.request.Request(f"http://{config['pi']}:8081{path}", body, {"X-Signature": signature})
-    # No proxies: the Pi is on the home network.
     urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5).close()
 
 
@@ -57,7 +54,7 @@ def main():
             with LOG.open("a") as log:
                 log.write(f"\n--- {time.strftime('%F %T')} starting {config['script']}\n")
                 log.flush()
-                # A login shell, so PATH includes ~/.local/bin and the like.
+                # Login shell, otherwise ~/.local/bin is missing from PATH.
                 script = subprocess.Popen(["bash", "-lc", 'exec "$0"', config["script"]],
                                           stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                           cwd=Path.home(), start_new_session=True)

@@ -4,7 +4,6 @@ param([string]$Distro = 'Ubuntu')
 #Requires -RunAsAdministrator
 $ErrorActionPreference = 'Stop'
 
-# --- Ethernet ---
 $nics = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.PhysicalMediaType -eq '802.3' })
 if ($nics.Count -eq 0) { throw 'No connected ethernet adapter found. Plug in the cable and run this again.' }
 $nic = $nics[0]
@@ -21,7 +20,7 @@ $key = (Read-Host 'Key').Trim()
 if ($pi -notmatch '^[A-Za-z0-9.-]+$') { throw 'That is not a valid address.' }
 if ($key -cnotmatch '^[0-9a-f]{64}$') { throw 'The key should be 64 letters and digits.' }
 
-# --- Let the network card wake the PC. Names differ by driver, so try each one. ---
+# Every network driver names this setting differently, so try them all.
 $wake = @(
     { Set-NetAdapterPowerManagement -Name $nic.Name -WakeOnMagicPacket Enabled -NoRestart }
     { Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword '*WakeOnMagicPacket' -RegistryValue 1 -NoRestart }
@@ -32,12 +31,12 @@ foreach ($step in $wake) { try { & $step; $worked++ } catch { Write-Verbose "$_"
 powercfg.exe /deviceenablewake "$($nic.InterfaceDescription)"
 if ($worked -eq 0) { Write-Warning 'Could not turn on Wake-on-LAN in the driver. Check it in Device Manager.' }
 
-# --- Fast Startup blocks waking after a shutdown. Idle sleep would cut Claude off. ---
+# With Fast Startup on, the PC may not wake after a shutdown. Sleep would cut Claude off.
 Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' HiberbootEnabled 0 -Type DWord
 powercfg.exe /change standby-timeout-ac 0
 powercfg.exe /change hibernate-timeout-ac 0
 
-# --- Agent. The folder is admin-only because SYSTEM runs what is in it. ---
+# Admins only, because Windows runs whatever is in this folder with full rights.
 $folder = Join-Path $env:ProgramFiles 'pcswitch'
 New-Item -ItemType Directory -Force $folder | Out-Null
 icacls.exe $folder /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
@@ -57,14 +56,14 @@ Register-ScheduledTask 'pcswitch agent' -Force -Action $agent -Settings $setting
     -Trigger (New-ScheduledTaskTrigger -AtStartup) -User 'SYSTEM' -RunLevel Highest | Out-Null
 Start-ScheduledTask 'pcswitch agent'
 
-# --- Ubuntu. Runs as you, before you sign in, so Windows has to store your password. ---
+# Ubuntu has to start as you before you sign in, so Windows needs your password saved.
 $user = "$env:USERDOMAIN\$env:USERNAME"
 Write-Host "`nWindows needs the password for $user to start Ubuntu before anyone signs in."
 Write-Host 'Use the account password, not your PIN. Windows keeps it in its own credential store.'
 $credential = Get-Credential -UserName $user -Message 'Windows account password (not the PIN)'
 $ubuntu = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wsl.exe" `
     -Argument "-d $Distro --exec bash -lc `"exec ~/.local/bin/pcswitch-session`""
-# The sign-in trigger is a second chance if WSL refuses to start before sign-in.
+# Some PCs won't start WSL before sign-in, so try again at sign-in.
 $triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn -User $user))
 Stop-ScheduledTask 'pcswitch ubuntu' -ErrorAction SilentlyContinue
 Register-ScheduledTask 'pcswitch ubuntu' -Force -Action $ubuntu -Settings $settings -Trigger $triggers `

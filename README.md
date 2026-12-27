@@ -1,120 +1,76 @@
-# Phone-controlled PC power switch
+# pc-switch
 
-Your phone opens a private page on the Pi, you enter your password, and the Pi wakes the PC over ethernet. The PC then starts Ubuntu and runs your `~/bin/start-remote-control.sh`. After that you use Claude on your phone as usual. To turn the PC off, open the page again.
+Turn my home PC on from my phone, use it, and turn it off again.
 
-The page is reachable only by devices signed in to your own Tailscale account. Tailscale's Personal plan is free. Nothing is opened on your router.
+My main setup is my PC at home. When I was out and finally got unblocked on something, I was stuck until I got back. If I was traveling without my laptop, I had to rush home.
 
-## What's in here
+In Egypt my connection was so slow that it was hard to get anything done, and I didn't want to carry a laptop and charger around either. Now I only need enough signal to start my PC and message Claude on it. The downloads and the real work run on my internet at home.
 
-- `pi/`: the web page and the small server behind it, which runs on the Raspberry Pi.
-- `windows/`: the agent that turns the PC off, the quick controls helper, and their installers.
-- `ubuntu/`: starts your `start-remote-control.sh` in WSL and tells the Pi how it is going. You supply that script.
+I know there are cloud options, but I'd have less control, and I like having my own PC and all my files. This way I can travel light, and I don't have to leave the desktop on all the time.
 
-No passwords or keys are stored here. The installers ask for or create them and save them outside this folder: `/etc/pcswitch` on the Pi, `C:\Program Files\pcswitch` on Windows and `~/.config/pcswitch` in Ubuntu. Never commit a `config.json` from those places.
+<p>
+  <img src="docs/images/off.png" width="32%" alt="The page when the PC is off, with a Turn on button">
+  <img src="docs/images/controls.png" width="32%" alt="The page when the PC is on, with volume, mute, play, lock and close windows buttons">
+  <img src="docs/images/screen-zoomed.png" width="32%" alt="The PC's screen on a phone, zoomed in on a terminal">
+</p>
 
-[noVNC](https://github.com/novnc/noVNC) (MPL 2.0) and [UltraVNC](https://uvnc.com) (GPL) are not included. The installers download them, and noVNC's license file is kept next to it on the Pi.
+<sub>These are the real pages connected to a made-up desktop, so you're not looking at my actual screen.</sub>
 
-## 1. Pi
+## How it works
 
-You need Raspberry Pi OS running, on the same home network as the PC. Avoid a guest Wi-Fi network, because it usually can't reach the PC.
+A Raspberry Pi Zero 2 W stays on at home and serves a small web page. I open it on my phone and log in.
 
-Copy the `pi` folder to the Pi. From Ubuntu on your PC, in this folder:
+```mermaid
+flowchart LR
+    phone["My phone"] <-->|"private page over Tailscale"| pi["Raspberry Pi"]
+    pi -->|"wake up"| pc["My PC"]
+    pc -->|"anything for me to do?"| pi
+    pc -->|"live screen"| pi
+```
 
-    scp -r pi YOUR_PI_USER@PI_ADDRESS:
+- **On:** the Pi sends a Wake-on-LAN message. The PC's network card listens for it even when the PC is shut down.
+- **Working:** Ubuntu and Claude Code start as soon as Windows boots, before anyone signs in. From then on I message Claude from my phone and it works on my PC.
+- **Off:** the PC checks in with the Pi every 5 seconds. If I've pressed **Turn off**, that's when it finds out.
+- **Screen:** UltraVNC captures the PC's screen and the Pi passes it to the page, where I can tap, type and zoom.
 
-Then on the Pi:
+The Pi's server is one Python file that only uses the standard library.
 
-    curl -fsSL https://tailscale.com/install.sh | sh
-    sudo tailscale up
-    cd ~/pi && sudo bash install.sh
+![The live screen with the phone held sideways](docs/images/screen.png)
 
-It asks you to choose the page's password, then prints the **Pi address** and **Key** for the PC.
+## Choices I made
 
-Then do these two things, or it will stop working later:
+**A Pi I already had.** I didn't want a subscription or a ready-made product. A mini PC running all day could have replaced my desktop for this, but the Pi was free and I get to use my own PC.
 
-- In your router, reserve the Pi's address so it never changes.
-- In the [Tailscale machine list](https://login.tailscale.com/admin/machines), open the Pi's menu and choose **Disable key expiry**.
+**Wake-on-LAN before any wiring.** The other option was wiring the Pi to the PC's power button. Wake-on-LAN only needed me to move the PC from Wi-Fi to a cable, and it woke from a full shutdown on the first test. The code for the power button is there as a backup, but I haven't wired it up.
 
-## 2. Phone
+**Nothing open on my router.** Only devices on my Tailscale account can reach the page, and it still asks for a password. Five wrong guesses locks it for five minutes.
 
-Install the Tailscale app, sign in with the same account, and open the `https://` address the Pi printed. Add it to your home screen.
+**The PC calls the Pi.** For power and quick controls, the PC asks the Pi what to do, so it doesn't accept any connections. Both sides sign their messages with a shared key. The live screen is the one exception, and Windows Firewall only lets the Pi in.
 
-## 3. PC: Ubuntu
+**One page instead of more apps.** My PC has Windows Home, which can't host Remote Desktop. I nearly went with RustDesk, but that meant another app on my phone and more software on the PC. With UltraVNC and noVNC, the screen is just another button on the page. It needs a better connection than messaging does, so on slow internet I'd stick to messages.
 
-In Ubuntu, in this folder, without sudo:
+## Things that broke
 
-    bash ubuntu/install.sh
+**The screen was mostly grey.** Only the parts that changed showed up. When the page asked for the full picture, UltraVNC replied with the screen size and dropped the picture. Now the page asks again once it knows the size.
 
-## 4. PC: Windows
+**The volume buttons did nothing.** They relied on a small program in a window on the PC, and it had stopped, most likely because the window got closed. The new one has no window. It keeps a request open to the Pi, which answers when I tap a button, and Windows restarts it if it stops.
 
-If your old "Start Claude Remote Control" .vbs runs at sign-in, take it out of the Startup folder (Win+R, `shell:startup`) so that Claude isn't started twice.
+## Still to test
 
-Open PowerShell **as administrator** in the `windows` folder and run:
+- Using it over mobile data
+- The live screen with the monitors off
+- The live screen at the Windows sign-in screen after a fresh boot
 
-    powershell -ExecutionPolicy Bypass -File install.ps1
+## Set it up yourself
 
-It asks for the Pi address, the key, and your Windows password (not the PIN). If your distro isn't called `Ubuntu`, add `-Distro NAME`.
+[SETUP.md](SETUP.md) has the steps and what to check if something fails.
 
-It changes these Windows settings: Wake-on-LAN on, Fast Startup off, and no automatic sleep while plugged in.
+| Folder | What's in it |
+| --- | --- |
+| `pi/` | The web page and the server behind it |
+| `windows/` | The scripts that shut down the PC and run the quick controls, plus the installers |
+| `ubuntu/` | Starts Claude and tells the Pi if it's running |
 
-## 5. BIOS
+There are no passwords or keys in this repo. The installers create them on each device, and `.gitignore` keeps the settings file out.
 
-Turn on the option called "Wake on LAN", "Power on by PCI-E", or similar. Turn off "ErP" or "Deep Sleep" if you see it, because it cuts power to the network port.
-
-## 6. Test at home first
-
-1. The page says **PC is on**, with Ubuntu and Claude running.
-2. Press **Turn off**. The PC shuts down.
-3. Wait a minute, then press **Turn on**. The PC starts.
-4. **Don't sign in to Windows.** Within a few minutes the page should show Ubuntu and Claude as running.
-5. Switch your phone to mobile data and do it once more.
-
-## 7. Live screen (optional)
-
-**See the screen** on the page shows the PC's display and lets you tap, type and control sound, including at the Windows sign-in screen.
-
-UltraVNC on the PC captures the screen. The Pi relays it to noVNC, which runs inside the page. The relay needs your page login, and the PC's firewall accepts only the Pi.
-
-1. Update the Pi. From Ubuntu on the PC, in this folder: `scp -r pi YOUR_PI_USER@PI_ADDRESS:`. Then on the Pi: `cd ~/pi && sudo bash install.sh`. It keeps your password and key.
-2. On the PC, open PowerShell **as administrator** in the `windows` folder and run:
-
-       powershell -ExecutionPolicy Bypass -File install-screen.ps1
-
-With two monitors in use, a button switches between them. Pinch to zoom, tap to click, hold to right-click.
-
-If the picture is black with the monitors off, plug an HDMI dummy plug into the graphics card.
-
-If the Pi's address changes, run `install-screen.ps1` again, because the firewall rule names that address.
-
-## 8. Quick controls (optional)
-
-Buttons on the page for volume, mute, play/pause, locking the PC and closing every window, without opening the screen.
-
-A small helper runs on the PC while you are signed in. It asks the Pi for the next button press, and the Pi answers the moment there is one, so the PC needs no open port. Closing windows works like pressing each X, so apps can still ask about unsaved work.
-
-On the PC, open PowerShell **as administrator** in the `windows` folder and run:
-
-    powershell -ExecutionPolicy Bypass -File install-quick.ps1
-
-## If something fails
-
-**The PC doesn't wake.** Check that the ethernet port's light stays on while the PC is off. If it goes dark, look at the BIOS again. If it still won't wake from a full shutdown, use hibernate, which Windows officially supports waking from:
-
-- On the PC, as administrator: `powercfg /hibernate on`
-- On the Pi: `sudo nano /etc/pcswitch/config.json`, set `"off_mode": "hibernate"`, then `sudo systemctl restart pcswitch`
-
-**It wakes, but Ubuntu stays on "Not yet" until you sign in.** Some Windows setups refuse to start WSL before sign-in. Microsoft's free [Autologon](https://learn.microsoft.com/en-us/sysinternals/downloads/autologon) fixes that, but then anyone who can press the power button gets into your PC.
-
-**Ubuntu is running but Claude isn't.** Look at `~/.local/state/pcswitch/start-remote-control.log` in Ubuntu.
-
-**The Pi page doesn't load.** On the Pi: `systemctl status pcswitch` and `tailscale serve status`.
-
-## Fallback: wire the Pi to the power button
-
-This works even if Wake-on-LAN never does. You need a PC817 optocoupler, a 330 ohm resistor and jumper wires. Unplug the PC first.
-
-- Pi GPIO17 (pin 11) to the resistor, then to the optocoupler's pin 1 (anode). Pi ground (pin 9) to pin 2 (cathode).
-- Optocoupler pin 4 (collector) to the motherboard's PWR_SW +, and pin 3 (emitter) to PWR_SW -. The case button can stay connected in parallel.
-- On the Pi: `sudo apt install python3-gpiozero`, set `"power_method": "gpio"` in the config, and restart pcswitch.
-
-With this option, don't press **Turn on** if the PC is on but the page says it's off. It is a real button press, so it could shut the PC down.
+The screen uses [noVNC](https://github.com/novnc/noVNC) (MPL 2.0) and [UltraVNC](https://uvnc.com) (GPL). The installers download them, so neither is copied here.

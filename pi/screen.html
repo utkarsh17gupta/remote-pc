@@ -23,7 +23,7 @@
   button:active { background:#38413c; }
   button[aria-pressed=true] { background:#5ccb98; border-color:#5ccb98; color:#101412; }
   :focus-visible { outline:2px solid #e8ece9; outline-offset:1px; }
-  /* Off screen but focusable, so the phone opens its keyboard. 16px stops iOS zooming in. */
+  /* Hidden box that gets the phone keyboard to open. Under 16px, iOS zooms the page in. */
   #typing { position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; border:0; padding:0; font-size:16px; resize:none; }
 </style>
 </head>
@@ -65,25 +65,22 @@ import keysyms from "/novnc/core/input/keysymdef.js";
 const $ = id => document.getElementById(id);
 let rfb = null, zoom = 1, panX = 0, panY = 0, pointer = null;
 
-// ---------- connection ----------
-
 function say(text, retry) {
   $("text").textContent = text;
   $("retry").hidden = !retry;
   $("message").hidden = false;
 }
 
-// Asks for the whole picture. noVNC does this once, but UltraVNC answers that with
-// only the screen's size and drops the picture, leaving grey until something changes.
+// Fixes the grey screen. noVNC asks for the full picture once, but UltraVNC replies
+// with just the screen size and forgets the picture, so we have to ask again.
 function wholePicture(session = rfb) {
   if (session && session === rfb && session._rfbConnectionState === "connected") {
     RFB.messages.fbUpdateRequest(session._sock, false, 0, 0, session._fbWidth, session._fbHeight);
   }
 }
 
-// ---------- monitors ----------
-// Two UltraVNC extensions that noVNC doesn't know: it can say how many monitors
-// Windows is using, and switch to the next one.
+// UltraVNC can tell us how many monitors there are and switch between them, but noVNC
+// doesn't know those messages, so they're added by hand here.
 
 const MONITOR_INFO = 252, NEXT_MONITOR = 10, WANT_MONITOR_INFO = 0xFFFF8005 | 0;
 let monitors = 1, monitor = 0;
@@ -104,7 +101,7 @@ function addMonitors(session) {
   };
   monitors = 1;
   pointer = null;
-  monitor = 0;     // UltraVNC starts each visit on the main monitor.
+  monitor = 0;     // UltraVNC always starts on the main one
   showMonitor();
 }
 
@@ -121,7 +118,7 @@ $("monitor").onclick = () => {
   };
   next();
   monitor += 1;
-  if (monitor === monitors) { next(); monitor = 0; }   // Skips its "all monitors at once" view.
+  if (monitor === monitors) { next(); monitor = 0; }   // skip the "all monitors at once" view
   showMonitor();
   setZoom(1);
   setTimeout(wholePicture, 1500, rfb);
@@ -142,10 +139,10 @@ async function connect() {
   $("screen").replaceChildren();
   const session = rfb = new RFB($("screen"), new URL("/api/screen", location).href.replace(/^http/, "ws"), { credentials: { password } });
   session.scaleViewport = true;
-  session.focusOnClick = false;    // Keeps the phone's keyboard open between taps.
+  session.focusOnClick = false;    // or the phone keyboard closes on every tap
   session.qualityLevel = 5;
   session.compressionLevel = 2;
-  // UltraVNC sends the size when it connects, and again after sign-in or a resolution change.
+  // The size also changes after sign-in or a new resolution, and the picture gets lost again.
   const resize = session._resize;
   session._resize = function (...size) {
     resize.apply(this, size);
@@ -175,9 +172,8 @@ document.addEventListener("visibilitychange", () => {
   else if (!$("retry").hidden) connect();
 });
 
-// ---------- zoom ----------
-// The screen is enlarged inside a clipped box. noVNC measures where it is on the
-// page, so taps still land in the right place.
+// Zooming makes the picture bigger than its box. noVNC measures the real position,
+// so taps still land where you'd expect.
 
 const view = $("view");
 
@@ -187,10 +183,9 @@ function place() {
   panY = Math.min(0, Math.max(h - h * zoom, panY));
   Object.assign($("screen").style, { width: `${w * zoom}px`, height: `${h * zoom}px`, left: `${panX}px`, top: `${panY}px` });
   $("zoom").textContent = zoom > 1 ? "Fit" : "Zoom";
-  requestAnimationFrame(() => requestAnimationFrame(showPointer));   // After noVNC has resized the picture.
+  requestAnimationFrame(() => requestAnimationFrame(showPointer));   // wait for noVNC to resize first
 }
 
-// Keeps the drawn mouse pointer on the same spot of the PC's screen.
 function showPointer() {
   if (!rfb || !pointer) return;
   const box = rfb._canvas.getBoundingClientRect();
@@ -208,11 +203,10 @@ function setZoom(next, x = view.clientWidth / 2, y = view.clientHeight / 2) {
 $("zoom").onclick = () => setZoom(zoom > 1 ? 1 : 2.5);
 new ResizeObserver(place).observe(view);
 
-// ---------- touch ----------
 // One finger:  tap = click, hold = right click, hold then drag = drag,
 //              swipe = move around when zoomed in, otherwise scroll.
 // Two fingers: pinch = zoom, swipe = scroll, tap = right click.
-// Touches are handled here, before noVNC's own gestures see them.
+// We catch touches before noVNC does, because its gestures don't know about our zoom.
 
 const LEFT = 1, RIGHT = 4, WHEEL_UP = 8, WHEEL_DOWN = 16;
 let mode = "", start = null, before = null, held = 0, lastTap = null, scrolled = 0;
@@ -293,14 +287,14 @@ function onMove(event) {
 function onEnd(event) {
   clearTimeout(held);
   if (event.touches.length) {
-    // One of two fingers lifted. Wait for the other, so it isn't taken for a tap.
+    // One finger is still down. Without this, lifting it counts as a tap.
     if (mode !== "two") mode = "ignore";
     return;
   }
   ring(null);
   if (event.type === "touchend") {
     if (mode === "one") {
-      // Two quick taps are a double click, so they have to hit the same spot.
+      // Fingers wobble. Put the second tap on the first so Windows sees a double click.
       const again = lastTap && event.timeStamp - lastTap.time < 500 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 30;
       if (!again) lastTap = { x: start.x, y: start.y };
       lastTap.time = event.timeStamp;
@@ -320,15 +314,13 @@ for (const [type, handle] of [["touchstart", onStart], ["touchmove", onMove], ["
   }, { capture: true, passive: false });
 }
 
-// iOS slides the page under its keyboard instead of resizing it.
+// iOS slides the page under the keyboard instead of shrinking it.
 function fit() {
   $("app").style.height = `${visualViewport.height}px`;
   $("app").style.top = `${visualViewport.offsetTop}px`;
 }
 visualViewport.addEventListener("resize", fit);
 visualViewport.addEventListener("scroll", fit);
-
-// ---------- keys ----------
 
 function press(names) {
   if (!rfb) return;
@@ -337,10 +329,9 @@ function press(names) {
   codes.reverse().forEach(code => rfb.sendKey(code, null, false));
 }
 document.querySelectorAll("[data-keys]").forEach(button => {
-  button.onpointerdown = event => event.preventDefault();   // Don't close the keyboard.
+  button.onpointerdown = event => event.preventDefault();   // keeps the phone keyboard open
   button.onclick = () => press(button.dataset.keys);
 });
-// Sound buttons go to the PC through the Pi, not through the screen.
 document.querySelectorAll("[data-quick]").forEach(button => {
   button.onpointerdown = event => event.preventDefault();
   button.onclick = async () => {
@@ -369,8 +360,8 @@ $("keys").onclick = () => {
   $("keys").setAttribute("aria-pressed", !$("more").hidden);
 };
 
-// Phone keyboards report text, not keys. The box always holds some filler, and
-// whatever changed in it is replayed on the PC.
+// Phone keyboards give you text, not key presses. So the box is kept full of filler,
+// and we compare before and after to work out what was typed or deleted.
 const typing = $("typing"), FILLER = "_".repeat(20);
 let last = FILLER;
 function reset() { typing.value = last = FILLER; typing.setSelectionRange(FILLER.length, FILLER.length); }

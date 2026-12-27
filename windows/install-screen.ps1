@@ -1,6 +1,6 @@
 # Adds the live screen. Run in PowerShell as administrator, after install.ps1:
 #   powershell -ExecutionPolicy Bypass -File install-screen.ps1
-# Safe to run again. To remove it, uninstall UltraVNC.
+# Fine to run twice. Uninstall UltraVNC to remove it.
 #Requires -RunAsAdministrator
 $ErrorActionPreference = 'Stop'
 
@@ -11,7 +11,7 @@ $pi = @([Net.Dns]::GetHostAddresses($config.pi) | Where-Object { $_.AddressFamil
 if (-not $pi) { throw "Can't find the Pi's address." }
 $pi = $pi.IPAddressToString
 
-# --- UltraVNC shows the screen. It is a Windows service, so it also works at the sign-in screen. ---
+# UltraVNC runs as a service so it can show the sign-in screen too.
 function Find-Vnc {
     $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Ultravnc2_is1' -ErrorAction SilentlyContinue
     if ($entry) {
@@ -22,7 +22,7 @@ function Find-Vnc {
 $vnc = Find-Vnc
 if (-not $vnc) {
     Write-Host 'Installing UltraVNC ...'
-    # Only the server, and not started yet: it has no settings or firewall limit so far.
+    # Don't start it yet. There's no password or firewall rule at this point.
     winget install --id uvncbvba.UltraVNC --exact --source winget --architecture x64 `
         --accept-package-agreements --accept-source-agreements `
         --override '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /COMPONENTS="UltraVNC_Server" /TASKS="installservice"'
@@ -37,18 +37,18 @@ if (-not (Get-Service uvnc_service -ErrorAction SilentlyContinue)) {
 }
 Stop-Service uvnc_service -Force -ErrorAction SilentlyContinue
 
-# --- Firewall: only the Pi may connect. UltraVNC's own rules let anyone try. ---
+# UltraVNC's own firewall rules let anyone on the network try. Swap them for one that only allows the Pi.
 Get-NetFirewallApplicationFilter -Program $vnc -ErrorAction SilentlyContinue | Get-NetFirewallRule |
     Where-Object { $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule
 Remove-NetFirewallRule -Name 'pcswitch-screen' -ErrorAction SilentlyContinue
 New-NetFirewallRule -Name 'pcswitch-screen' -DisplayName 'pcswitch screen (only the Pi)' -Direction Inbound `
     -Action Allow -Program $vnc -Protocol TCP -LocalPort 5900 -RemoteAddress $pi | Out-Null
 
-# --- Password: worked out from the shared key, the same way as on the Pi, so nobody has to type it. ---
+# Same calculation as screen_password() on the Pi, so change both or neither.
 $hmac = New-Object Security.Cryptography.HMACSHA256 (, [Text.Encoding]::UTF8.GetBytes($config.key))
 $password = [Convert]::ToBase64String($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('screen')))
 $password = $password.Replace('+', 'x').Replace('/', 'y').Substring(0, 8)
-# UltraVNC stores passwords scrambled with a fixed, public key, so its file is made admin-only below.
+# This DES key is public and the same in every VNC, so it hides nothing. That's why the file is admin-only.
 $des = [Security.Cryptography.DES]::Create()
 $des.Mode = 'ECB'
 $des.Padding = 'None'
@@ -88,13 +88,12 @@ secondary=0
 MaxFPS=15
 "@ | Set-Content "$folder\ultravnc.ini" -Encoding Ascii
 
-# Lets the page's Ctrl Alt Del button work.
+# Windows blocks a remote Ctrl+Alt+Del unless this is set.
 $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 Set-ItemProperty $policy SoftwareSASGeneration 1 -Type DWord
 Set-Service uvnc_service -StartupType Automatic
 Start-Service uvnc_service
 
-# --- The agent now also tells the Pi which address the PC has. ---
 Copy-Item "$PSScriptRoot\agent.ps1" $agentFolder -Force
 Unblock-File "$agentFolder\agent.ps1"
 Stop-ScheduledTask 'pcswitch agent'

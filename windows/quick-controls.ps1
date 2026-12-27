@@ -1,5 +1,4 @@
-# Runs while you are signed in. Waits for button presses from the page and carries
-# them out: volume, mute, play/pause, lock, close all windows.
+# Runs while you're signed in and does what the quick control buttons ask for.
 param([string]$ConfigPath = "$PSScriptRoot\config.json")
 $ErrorActionPreference = 'Stop'
 $config = Get-Content -Raw $ConfigPath | ConvertFrom-Json
@@ -25,7 +24,7 @@ interface IDevice {
     [PreserveSig] int Activate(ref Guid id, int context, IntPtr options, [MarshalAs(UnmanagedType.IUnknown)] out object result);
 }
 
-// Every method up to the last one used has to be listed, in Windows' own order.
+// Windows finds these by position, so the unused ones have to stay and the order matters.
 [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IVolume {
     [PreserveSig] int RegisterControlChangeNotify(IntPtr notify);
@@ -44,7 +43,7 @@ interface IVolume {
 }
 
 public static class Quick {
-    // The current default speakers, looked up each time because they can change.
+    // Look this up every time, because the default speakers can change.
     static IVolume Speakers() {
         IDevice device;
         object volume;
@@ -106,7 +105,7 @@ public static class Quick {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
-    // The same windows Alt+Tab shows. WM_CLOSE is what the X button sends, so apps can still ask to save.
+    // Same windows as Alt+Tab. WM_CLOSE is like clicking the X, so apps can still ask you to save.
     public static void CloseWindows() {
         EnumWindows(delegate(IntPtr window, IntPtr extra) {
             int cloaked;
@@ -140,7 +139,7 @@ while ($true) {
     try {
         $nonce = [guid]::NewGuid().ToString()
         $body = @{ done = $done; nonce = $nonce; volume = [Quick]::Volume(); muted = [Quick]::Muted(); error = $problem } | ConvertTo-Json -Compress
-        # The Pi answers when a button is pressed, or after 20 seconds.
+        # The Pi holds this for up to 20 seconds and answers as soon as you tap something.
         $reply = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $url -Body ([Text.Encoding]::UTF8.GetBytes($body)) `
             -ContentType 'application/json' -Headers @{ 'X-Signature' = (Get-Signature $body) } -TimeoutSec 30
         $signature = [string]($reply.Headers['X-Signature'] | Select-Object -First 1)
@@ -158,7 +157,7 @@ while ($true) {
             'close_windows' { [Quick]::CloseWindows() }
         } } catch { $problem = $_.Exception.GetBaseException().Message }
     } catch {
-        # Expected while the network or the Pi is down. Keep trying.
+        # Happens whenever the Wi-Fi or the Pi is down. Just try again.
         Write-Warning "$_"
         Start-Sleep -Seconds 3
     }

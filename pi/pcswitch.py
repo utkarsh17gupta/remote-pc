@@ -25,17 +25,17 @@ SESSION_SECONDS = 12 * 3600
 MAX_BODY = 4096
 MAX_FAILURES = 5
 LOCKOUT_SECONDS = 300
-PC_SEEN_SECONDS = 20       # The Windows agent calls every 5 seconds.
-UBUNTU_SEEN_SECONDS = 45   # The Ubuntu wrapper calls every 15 seconds.
+PC_SEEN_SECONDS = 20       # the Windows agent checks in every 5
+UBUNTU_SEEN_SECONDS = 45   # Ubuntu checks in every 15
 STARTING_SECONDS = 240
 STOPPING_SECONDS = 120
 OFF_MODES = ("shutdown", "hibernate")
 QUICK_ACTIONS = ("volume_up", "volume_down", "mute", "play", "lock", "close_windows")
-QUICK_WAIT_SECONDS = 20    # How long the Pi holds the desktop helper's call open.
+QUICK_WAIT_SECONDS = 20    # how long we keep the PC's request open waiting for a tap
 QUICK_SEEN_SECONDS = 30
 QUICK_REPLY_SECONDS = 4
 VNC_PORT = 5900
-MAX_FRAME = 1 << 20        # The browser only sends taps, keys and clipboard text.
+MAX_FRAME = 1 << 20        # plenty, the browser only sends taps and typing
 PING_SECONDS = 20
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
 
@@ -56,9 +56,9 @@ def sign(key, path, body):
 
 
 def screen_password(key):
-    """The PC works out the same password from the same key, so it is never sent to it."""
+    """install-screen.ps1 does this same calculation on the PC, so change both or neither."""
     digest = hmac.new(key.encode(), b"screen", hashlib.sha256).digest()
-    return base64.b64encode(digest, b"xy").decode()[:8]  # VNC reads only 8 characters.
+    return base64.b64encode(digest, b"xy").decode()[:8]  # VNC ignores anything past 8 characters
 
 
 def send_magic_packet(mac, broadcasts, port=9):
@@ -73,7 +73,7 @@ def send_magic_packet(mac, broadcasts, port=9):
 
 
 def press_power_button(pin, seconds=0.5):
-    from gpiozero import OutputDevice  # Only needed for the wired option.
+    from gpiozero import OutputDevice  # only installed if you wire up the power button
     with OutputDevice(pin, active_high=True, initial_value=False) as button:
         button.on()
         time.sleep(seconds)
@@ -129,7 +129,7 @@ class Switch:
             if phase in ("on", "stopping"):
                 raise SwitchError("The PC is already on.")
             if phase == "starting" and self.config["power_method"] == "gpio":
-                # A second button press would switch a booting PC off again.
+                # Pressing the real button twice would turn it straight back off.
                 raise SwitchError("The PC is already starting.")
             if self.config["power_method"] == "wol" and not self.mac:
                 raise SwitchError("The PC has not connected to the Pi yet. Finish the Windows setup first.")
@@ -165,8 +165,8 @@ class Switch:
     def pc_poll(self, mac, address=None, sent=0):
         with self.lock:
             self.pc_seen = self.clock()
-            # Only a newer message may move the address. Otherwise someone on the home network
-            # could replay an old one from their own device and be shown what is typed.
+            # Ignore old messages here. Someone on the same Wi-Fi could resend one from
+            # their own device, and the Pi would connect the screen to them instead.
             if sent > self.pc_sent:
                 self.pc_sent = sent
                 self.pc_address = address
@@ -174,7 +174,7 @@ class Switch:
             if mac and mac != self.mac:
                 self.mac_file.write_text(mac + "\n")
                 self.mac = mac
-            # A command left from an earlier press must not hit a PC that just booted.
+            # Don't let an old "turn off" hit a PC that has only just booted.
             command = self.pending if self._within(self.off_pressed, STOPPING_SECONDS) else None
             self.pending = None
             return command or "none"
@@ -214,7 +214,6 @@ class QuickControls:
             self.queue.append((number, action))
             self.changed.notify_all()
             if not self.changed.wait_for(lambda: self.done >= number, QUICK_REPLY_SECONDS):
-                # Dropped, so that it can't happen later when nobody expects it.
                 self.queue = [item for item in self.queue if item[0] != number]
                 raise SwitchError("The PC did not answer. Try again.")
             if self.error:
@@ -230,7 +229,7 @@ class QuickControls:
             mine = self.caller
             self.done = max(self.done, min(done, self.next_id - 1))
             self.changed.notify_all()
-            # Only the latest call may take a press. An older one may be a dropped connection.
+            # If the helper has reconnected, the older request is probably dead. Give taps to the new one.
             self.changed.wait_for(lambda: self.queue or self.caller != mine, QUICK_WAIT_SECONDS)
             if self.caller != mine or not self.queue:
                 return self.done, "none"
@@ -248,7 +247,7 @@ class Sessions:
         self.locked_until = 0.0
 
     def login(self, password):
-        # The lock is held while hashing, so guesses can't be run in parallel.
+        # Hashing inside the lock means guesses go one at a time.
         with self.lock:
             now = self.clock()
             if now < self.locked_until:
@@ -275,7 +274,7 @@ class Sessions:
 
 
 class WebSocket:
-    """The server side of a WebSocket (RFC 6455), as much of it as noVNC needs."""
+    """Just enough of a WebSocket server (RFC 6455) for noVNC."""
 
     def __init__(self, sock):
         self.sock = sock
@@ -322,7 +321,7 @@ class WebSocket:
             if len(data) < 2 + width:
                 return None
             size, start = int.from_bytes(data[2:2 + width], "big"), 2 + width
-        if size > MAX_FRAME or not data[1] & 0x80:  # Browsers always mask.
+        if size > MAX_FRAME or not data[1] & 0x80:  # browsers always mask
             raise ConnectionError("bad WebSocket frame")
         end = start + 4 + size
         if len(data) < end:
@@ -408,7 +407,7 @@ def make_web_handler(switch, sessions, quick, key="", vnc_port=VNC_PORT):
                     return self.send_json(401, {"error": "Enter your password."})
                 return self.send_json(200, self.page_status())
             if self.path == "/screen":
-                # Safari doesn't count wss:// as 'self', so this address is named.
+                # Safari doesn't treat wss:// as 'self', so spell the address out.
                 host = re.sub(r"[^A-Za-z0-9.:-]", "", self.headers.get("Host", ""))
                 return self.send(200, screen, "text/html; charset=utf-8", [
                     ("Content-Security-Policy",
@@ -454,11 +453,11 @@ def make_web_handler(switch, sessions, quick, key="", vnc_port=VNC_PORT):
                     relay(browser, pc, lambda: sessions.valid(token))
                     browser.send(b"", 8)
                 except OSError:
-                    pass  # The phone or the PC dropped off.
+                    pass  # phone or PC went away
                 print("screen closed", flush=True)
 
         def do_POST(self):
-            # Browsers don't let another site add this header to a request.
+            # Other sites can't set this header, so they can't press buttons for you.
             if self.headers.get("X-Pcswitch") != "1":
                 return self.send_json(403, {"error": "Refused."})
             body = self.body()
@@ -470,7 +469,7 @@ def make_web_handler(switch, sessions, quick, key="", vnc_port=VNC_PORT):
                 if not sessions.valid(self.token()):
                     return self.send_json(401, {"error": "Enter your password."})
                 if self.path == "/api/screen-password":
-                    switch.screen_address()  # Says why, if there is no screen to show.
+                    switch.screen_address()  # raises an error if the screen isn't available
                     return self.send_json(200, {"password": screen_password(key)})
                 if self.path == "/api/quick":
                     return self.quick(body)
@@ -525,7 +524,6 @@ def make_pc_handler(switch, quick, key):
                 message = json.loads(body)
                 if self.path == "/pc/poll":
                     mac = normalize_mac(message["mac"]) if message.get("mac") else ""
-                    # The PC checks its own nonce, so an old answer can't be replayed to it.
                     reply = {"command": switch.pc_poll(
                                  mac, self.client_address[0], int(message.get("sent", 0))), "nonce": str(message["nonce"])}
                 elif self.path == "/pc/quick":
