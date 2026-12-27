@@ -1,4 +1,4 @@
-# pc-switch
+# Remote PC
 
 A web page on a Raspberry Pi that I use to turn my home PC on and off from my phone, and to control it while it's on.
 
