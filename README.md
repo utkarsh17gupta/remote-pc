@@ -60,8 +60,6 @@ The steps are in [SETUP.md](SETUP.md). You need a Raspberry Pi, a Windows PC wit
 
 ## Notes
 
-I've only used this at home so far. I still have to test it over mobile data, with the monitors turned off, and with the live screen at the Windows sign-in screen after a fresh boot.
-
 The passwords and keys aren't in this repo. The installers ask for them or create them on each device.
 
 [noVNC](https://github.com/novnc/noVNC) (MPL 2.0) and [UltraVNC](https://uvnc.com) (GPL) are downloaded by the installers and aren't included here.
