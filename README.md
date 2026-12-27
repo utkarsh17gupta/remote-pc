@@ -1,76 +1,67 @@
 # pc-switch
 
-Turn my home PC on from my phone, use it, and turn it off again.
-
-My main setup is my PC at home. When I was out and finally got unblocked on something, I was stuck until I got back. If I was traveling without my laptop, I had to rush home.
-
-In Egypt my connection was so slow that it was hard to get anything done, and I didn't want to carry a laptop and charger around either. Now I only need enough signal to start my PC and message Claude on it. The downloads and the real work run on my internet at home.
-
-I know there are cloud options, but I'd have less control, and I like having my own PC and all my files. This way I can travel light, and I don't have to leave the desktop on all the time.
+A web page on a Raspberry Pi that I use to turn my home PC on and off from my phone, and to control it while it's on.
 
 <p>
-  <img src="docs/images/off.png" width="32%" alt="The page when the PC is off, with a Turn on button">
-  <img src="docs/images/controls.png" width="32%" alt="The page when the PC is on, with volume, mute, play, lock and close windows buttons">
-  <img src="docs/images/screen-zoomed.png" width="32%" alt="The PC's screen on a phone, zoomed in on a terminal">
+  <img src="docs/images/off.png" width="32%" alt="The page when the PC is off">
+  <img src="docs/images/controls.png" width="32%" alt="The page when the PC is on, with the quick controls open">
+  <img src="docs/images/screen-zoomed.png" width="32%" alt="The PC's screen on the phone, zoomed in">
 </p>
 
-<sub>These are the real pages connected to a made-up desktop, so you're not looking at my actual screen.</sub>
+The desktop in the screenshots is a made-up one, not my real screen.
+
+## Why
+
+My main setup is my PC at home, and I'm traveling or out a lot. Sometimes I'm out when I get unblocked on something and I can't work on it until I get back home, or I don't have my laptop on me and have to rush home to do it. When I went to Egypt my connection was really slow, so it was hard to do any work, and I didn't want to carry my laptop and charger and all that.
+
+I know there are cloud solutions, but I have less control there and I like having my own PC and all my files. The idea with this is that I can log on from my phone wherever I am, even if the PC is off, and get documents and files, start downloads or check things for work. I also don't need to have my desktop on all the time.
+
+Most of what I do on it is message Claude Code, which runs on the PC. My phone only has to send the messages, and everything else uses my internet at home, so it should be a lot faster than working over a bad connection.
 
 ## How it works
 
-A Raspberry Pi Zero 2 W stays on at home and serves a small web page. I open it on my phone and log in.
-
 ```mermaid
 flowchart LR
-    phone["My phone"] <-->|"private page over Tailscale"| pi["Raspberry Pi"]
-    pi -->|"wake up"| pc["My PC"]
-    pc -->|"anything for me to do?"| pi
-    pc -->|"live screen"| pi
+    phone["Phone"] <-->|"web page, over Tailscale"| pi["Raspberry Pi"]
+    pi -->|"Wake-on-LAN"| pc["PC"]
+    pc -->|"asks for commands"| pi
+    pc -->|"screen"| pi
 ```
 
-- **On:** the Pi sends a Wake-on-LAN message. The PC's network card listens for it even when the PC is shut down.
-- **Working:** Ubuntu and Claude Code start as soon as Windows boots, before anyone signs in. From then on I message Claude from my phone and it works on my PC.
-- **Off:** the PC checks in with the Pi every 5 seconds. If I've pressed **Turn off**, that's when it finds out.
-- **Screen:** UltraVNC captures the PC's screen and the Pi passes it to the page, where I can tap, type and zoom.
+The Pi is a Zero 2 W that I already had. It stays on all the time and runs a small Python server that only uses the standard library. My phone gets to it through Tailscale, which is a private network between my own devices, so I didn't have to open any ports on my router. The page has its own password on top of that.
 
-The Pi's server is one Python file that only uses the standard library.
+To turn the PC on, the Pi sends it a Wake-on-LAN packet. This needs the PC to be on ethernet, so I had to move it off Wi-Fi. When Windows boots, a scheduled task starts Ubuntu (in WSL) and runs my script that starts Claude Code. That happens before anyone signs in to Windows, so I can start messaging Claude without touching the PC.
 
-![The live screen with the phone held sideways](docs/images/screen.png)
+To turn it off, a PowerShell script on the PC asks the Pi every 5 seconds if it should shut down. I did it in that direction so that the PC doesn't have to listen for commands from the network. The volume, play, lock and close windows buttons work the same way, except that the Pi holds the request open until I press something, because waiting up to 5 seconds for the volume to change would be annoying. The messages between the Pi and the PC are signed with a shared key.
 
-## Choices I made
+For the live screen, UltraVNC runs on the PC and the Pi passes the picture on to noVNC in the web page. This is the only part where the Pi connects to the PC, and the PC's firewall only accepts that connection from the Pi's address.
 
-**A Pi I already had.** I didn't want a subscription or a ready-made product. A mini PC running all day could have replaced my desktop for this, but the Pi was free and I get to use my own PC.
+![The live screen with the phone sideways](docs/images/screen.png)
 
-**Wake-on-LAN before any wiring.** The other option was wiring the Pi to the PC's power button. Wake-on-LAN only needed me to move the PC from Wi-Fi to a cable, and it woke from a full shutdown on the first test. The code for the power button is there as a backup, but I haven't wired it up.
+## Other options I looked at
 
-**Nothing open on my router.** Only devices on my Tailscale account can reach the page, and it still asks for a password. Five wrong guesses locks it for five minutes.
+I didn't want to pay for a subscription or buy a ready-made product for this. A mini PC that stays on all the time would have worked too, but I already had the Pi and I wanted to use my own PC. If Wake-on-LAN hadn't worked, the plan was to wire the Pi to the PC's power button. The code for that is still in here, but I never wired it up.
 
-**The PC calls the Pi.** For power and quick controls, the PC asks the Pi what to do, so it doesn't accept any connections. Both sides sign their messages with a shared key. The live screen is the one exception, and Windows Firewall only lets the Pi in.
+For the screen, Remote Desktop would have been the obvious choice, but my PC has Windows Home, which can't host it. I was going to use RustDesk until I realized I'd need another app on my phone for it, and I wanted everything on the one page. VNC isn't great for watching video, but I only need to see what's open and click on things. It also needs a better connection than sending messages does, so I don't expect to use it much on slow internet.
 
-**One page instead of more apps.** My PC has Windows Home, which can't host Remote Desktop. I nearly went with RustDesk, but that meant another app on my phone and more software on the PC. With UltraVNC and noVNC, the screen is just another button on the page. It needs a better connection than messaging does, so on slow internet I'd stick to messages.
+## Problems I ran into
 
-## Things that broke
+At first the live screen was mostly grey and only showed the parts that had changed. noVNC asks for the whole picture once when it connects, and UltraVNC was answering with the screen size and never sending the picture. The page now asks for it again after it gets the size.
 
-**The screen was mostly grey.** Only the parts that changed showed up. When the page asked for the full picture, UltraVNC replied with the screen size and dropped the picture. Now the page asks again once it knows the size.
+The volume buttons didn't do anything for a while either. The program on the PC that handled them had stopped, probably because its window got closed. I replaced it with one that doesn't have a window, and Windows starts it again if it stops.
 
-**The volume buttons did nothing.** They relied on a small program in a window on the PC, and it had stopped, most likely because the window got closed. The new one has no window. It keeps a request open to the Pi, which answers when I tap a button, and Windows restarts it if it stops.
+## Setup
 
-## Still to test
+The steps are in [SETUP.md](SETUP.md). You need a Raspberry Pi, a Windows PC with WSL that's connected by ethernet, and a free Tailscale account.
 
-- Using it over mobile data
-- The live screen with the monitors off
-- The live screen at the Windows sign-in screen after a fresh boot
+- `pi/` has the web page and the server
+- `windows/` has the scripts that run on the PC and their installers
+- `ubuntu/` has the script that keeps Claude running and tells the Pi about it
 
-## Set it up yourself
+## Notes
 
-[SETUP.md](SETUP.md) has the steps and what to check if something fails.
+I've only used this at home so far. I still have to test it over mobile data, with the monitors turned off, and with the live screen at the Windows sign-in screen after a fresh boot.
 
-| Folder | What's in it |
-| --- | --- |
-| `pi/` | The web page and the server behind it |
-| `windows/` | The scripts that shut down the PC and run the quick controls, plus the installers |
-| `ubuntu/` | Starts Claude and tells the Pi if it's running |
+The passwords and keys aren't in this repo. The installers ask for them or create them on each device.
 
-There are no passwords or keys in this repo. The installers create them on each device, and `.gitignore` keeps the settings file out.
-
-The screen uses [noVNC](https://github.com/novnc/noVNC) (MPL 2.0) and [UltraVNC](https://uvnc.com) (GPL). The installers download them, so neither is copied here.
+[noVNC](https://github.com/novnc/noVNC) (MPL 2.0) and [UltraVNC](https://uvnc.com) (GPL) are downloaded by the installers and aren't included here.

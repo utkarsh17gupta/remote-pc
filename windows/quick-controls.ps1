@@ -157,7 +157,7 @@ while ($true) {
             'close_windows' { [Quick]::CloseWindows() }
         } } catch { $problem = $_.Exception.GetBaseException().Message }
     } catch {
-        # Happens whenever the Wi-Fi or the Pi is down. Just try again.
+        # This happens when the network or the Pi is down, so keep trying.
         Write-Warning "$_"
         Start-Sleep -Seconds 3
     }

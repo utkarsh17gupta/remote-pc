@@ -31,7 +31,7 @@ while ($true) {
         elseif ($answer.command -eq 'shutdown') { shutdown.exe /s /t 5 /c "Turned off from your phone" }
         elseif ($answer.command -eq 'hibernate') { shutdown.exe /h }
     } catch {
-        # Happens whenever the Wi-Fi or the Pi is down. Just try again.
+        # This happens when the network or the Pi is down, so keep trying.
         Write-Warning "$_"
     }
     if ($Once) { break }

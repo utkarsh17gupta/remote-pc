@@ -44,7 +44,7 @@ Remove-NetFirewallRule -Name 'pcswitch-screen' -ErrorAction SilentlyContinue
 New-NetFirewallRule -Name 'pcswitch-screen' -DisplayName 'pcswitch screen (only the Pi)' -Direction Inbound `
     -Action Allow -Program $vnc -Protocol TCP -LocalPort 5900 -RemoteAddress $pi | Out-Null
 
-# Same calculation as screen_password() on the Pi, so change both or neither.
+# Same calculation as screen_password() on the Pi, so they have to be changed together.
 $hmac = New-Object Security.Cryptography.HMACSHA256 (, [Text.Encoding]::UTF8.GetBytes($config.key))
 $password = [Convert]::ToBase64String($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('screen')))
 $password = $password.Replace('+', 'x').Replace('/', 'y').Substring(0, 8)

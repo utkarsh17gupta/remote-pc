@@ -294,7 +294,7 @@ function onEnd(event) {
   ring(null);
   if (event.type === "touchend") {
     if (mode === "one") {
-      // Fingers wobble. Put the second tap on the first so Windows sees a double click.
+      // The second tap usually lands a bit off, so move it onto the first or Windows won't count a double click.
       const again = lastTap && event.timeStamp - lastTap.time < 500 && Math.hypot(start.x - lastTap.x, start.y - lastTap.y) < 30;
       if (!again) lastTap = { x: start.x, y: start.y };
       lastTap.time = event.timeStamp;

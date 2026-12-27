@@ -56,7 +56,6 @@ def sign(key, path, body):
 
 
 def screen_password(key):
-    """install-screen.ps1 does this same calculation on the PC, so change both or neither."""
     digest = hmac.new(key.encode(), b"screen", hashlib.sha256).digest()
     return base64.b64encode(digest, b"xy").decode()[:8]  # VNC ignores anything past 8 characters
 
@@ -229,7 +228,7 @@ class QuickControls:
             mine = self.caller
             self.done = max(self.done, min(done, self.next_id - 1))
             self.changed.notify_all()
-            # If the helper has reconnected, the older request is probably dead. Give taps to the new one.
+            # If the helper has reconnected, the older request is probably dead, so only the newest one gets the tap.
             self.changed.wait_for(lambda: self.queue or self.caller != mine, QUICK_WAIT_SECONDS)
             if self.caller != mine or not self.queue:
                 return self.done, "none"

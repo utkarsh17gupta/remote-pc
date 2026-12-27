@@ -1,6 +1,6 @@
 # Setup
 
-Do these in order. It takes a Raspberry Pi running Raspberry Pi OS, a Windows PC with WSL Ubuntu, an ethernet cable for the PC and a free [Tailscale](https://tailscale.com) account.
+You need a Raspberry Pi running Raspberry Pi OS, a Windows PC with Ubuntu in WSL that's connected by ethernet, and a free [Tailscale](https://tailscale.com) account. The steps have to be done in this order.
 
 You also need a script at `~/bin/start-remote-control.sh` in Ubuntu that starts whatever you want running after boot. Mine starts Claude Code's Remote Control. It isn't in this repo because it's specific to my machine.
 
@@ -63,7 +63,7 @@ Turn on the option called "Wake on LAN", "Power on by PCI-E", or similar. Turn o
 
 **See the screen** on the page shows the PC's display and lets you tap, type and control sound. It should work at the Windows sign-in screen too, but I haven't tested that after a fresh boot.
 
-UltraVNC on the PC captures the screen. The Pi relays it to noVNC, which runs inside the page. The relay needs your page login, and the PC's firewall accepts only the Pi.
+This installs UltraVNC on the PC and sets the firewall so that only the Pi can connect to it.
 
 1. Update the Pi. From Ubuntu on the PC, in this folder: `scp -r pi YOUR_PI_USER@PI_ADDRESS:`. Then on the Pi: `cd ~/pi && sudo bash install.sh`. It keeps your password and key.
 2. On the PC, open PowerShell **as administrator** in the `windows` folder and run:
@@ -78,9 +78,9 @@ If the Pi's address changes, run `install-screen.ps1` again, because the firewal
 
 ## 8. Quick controls (optional)
 
-Buttons on the page for volume, mute, play/pause, locking the PC and closing every window, without opening the screen.
+This adds buttons to the page for volume, mute, play/pause, locking the PC and closing all windows, so you don't have to open the live screen for those.
 
-A small helper runs on the PC while you are signed in. It asks the Pi for the next button press, and the Pi answers the moment there is one, so the PC needs no open port. Closing windows works like pressing each X, so apps can still ask about unsaved work.
+They only work while you're signed in to Windows, because the script that handles them runs in your session. Closing windows is the same as clicking the X on each one, so apps can still ask you to save.
 
 On the PC, open PowerShell **as administrator** in the `windows` folder and run:
 
@@ -88,18 +88,26 @@ On the PC, open PowerShell **as administrator** in the `windows` folder and run:
 
 ## If something fails
 
-**The PC doesn't wake.** Check that the ethernet port's light stays on while the PC is off. If it goes dark, look at the BIOS again. If it still won't wake from a full shutdown, use hibernate, which Windows officially supports waking from:
+### The PC doesn't wake
+
+Check that the ethernet port's light stays on while the PC is off. If it goes dark, look at the BIOS again. If it still won't wake from a full shutdown, use hibernate, which Windows officially supports waking from:
 
 - On the PC, as administrator: `powercfg /hibernate on`
 - On the Pi: `sudo nano /etc/pcswitch/config.json`, set `"off_mode": "hibernate"`, then `sudo systemctl restart pcswitch`
 
-**It wakes, but Ubuntu stays on "Not yet" until you sign in.** Some Windows setups refuse to start WSL before sign-in. Microsoft's free [Autologon](https://learn.microsoft.com/en-us/sysinternals/downloads/autologon) fixes that, but then anyone who can press the power button gets into your PC.
+### Ubuntu stays on "Not yet" until you sign in
 
-**Ubuntu is running but Claude isn't.** Look at `~/.local/state/pcswitch/start-remote-control.log` in Ubuntu.
+Some Windows setups refuse to start WSL before sign-in. Microsoft's free [Autologon](https://learn.microsoft.com/en-us/sysinternals/downloads/autologon) fixes that, but then anyone who can press the power button gets into your PC.
 
-**The Pi page doesn't load.** On the Pi: `systemctl status pcswitch` and `tailscale serve status`.
+### Ubuntu is running but Claude isn't
 
-## Fallback: wire the Pi to the power button
+Look at `~/.local/state/pcswitch/start-remote-control.log` in Ubuntu.
+
+### The page doesn't load
+
+On the Pi, run `systemctl status pcswitch` and `tailscale serve status`.
+
+## Wiring the Pi to the power button
 
 I haven't wired this up, because Wake-on-LAN worked. The code for it is there if your PC won't wake over the network. You need a PC817 optocoupler, a 330 ohm resistor and jumper wires. Unplug the PC first.
 
